@@ -240,7 +240,7 @@ class MainWindow(ConcurrentMainWindow):
         current = self.config.whisper.provider
         if selected == current:
             return
-        if self.transcription_queue.unfinished_count:
+        if self.transcription_queue_coordinator.snapshot().unfinished_count:
             self.transcription_provider.blockSignals(True)
             try:
                 restore_index = self.transcription_provider.findData(current)
@@ -290,8 +290,13 @@ class MainWindow(ConcurrentMainWindow):
         self.student_content_page.refresh_if_loaded()
         self._refresh_teacher_cockpit()
 
-    def _background_transcription_failed(self, job_id: str, details: str) -> None:
-        super()._background_transcription_failed(job_id, details)
+    def _background_transcription_failed(
+        self,
+        job_id: str,
+        error: BaseException,
+        details: str,
+    ) -> None:
+        super()._background_transcription_failed(job_id, error, details)
         self.student_content_page.refresh_if_loaded()
         self._refresh_teacher_cockpit()
 
