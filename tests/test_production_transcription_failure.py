@@ -59,6 +59,7 @@ class FailureWindow(MainWindow):
 @pytest.mark.parametrize("error_type", [EmptyTranscriptionError, FileNotFoundError, RuntimeError])
 def test_production_transcription_failure_releases_queue(
     tmp_path: Path, application: QApplication, error_type: type[Exception],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     store = LessonStore(tmp_path / "lessons.sqlite3")
     coordinator = TranscriptionQueueCoordinator(store)
@@ -99,18 +100,31 @@ def test_production_transcription_failure_releases_queue(
         assert persisted["second"].error == "second failure"
         assert window.statuses[-1][1] == "error"
         assert window.refreshes == ["library", "cockpit", "library", "cockpit"]
+        assert "diagnostic traceback" in caplog.text
+
+        restored = TranscriptionQueueCoordinator(store)
+        assert restored.restore_history(store.list(limit=1000), store.list_transcription_jobs()) == 2
+        assert restored.active is None
+        assert restored.snapshot().unfinished_count == 0
+        assert restored.pump(TranscriptionPumpContext()) is None
     finally:
         window.deleteLater()
         application.processEvents()
 
 
-@pytest.mark.parametrize("busy", [False, True])
+@pytest.mark.parametrize("state", ["idle", "waiting", "running", "failed"])
 def test_provider_change_obeys_coordinator(
-    tmp_path: Path, application: QApplication, monkeypatch: pytest.MonkeyPatch, busy: bool,
+    tmp_path: Path, application: QApplication, monkeypatch: pytest.MonkeyPatch, state: str,
 ) -> None:
     coordinator = TranscriptionQueueCoordinator()
-    if busy:
+    if state != "idle":
         coordinator.enqueue(_lesson("pending"), tmp_path / "pending.wav")
+    if state in {"running", "failed"}:
+        submission = coordinator.pump(TranscriptionPumpContext())
+        assert submission is not None
+        if state == "failed":
+            coordinator.fail(submission.job_id, "ASR failure")
+    busy = state in {"waiting", "running"}
 
     window = FailureWindow(coordinator)
     saved: list[str] = []
